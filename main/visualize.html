@@ -12,6 +12,15 @@
 
   <meta http-equiv="Content-type" content="text/html; charset=UTF-8"/>
   <script type="text/javascript" src="build/visualize.bundle.js?ef8faad903" charset="utf-8"></script>
+
+  <!-- optional: the UI falls back to system fonts when offline -->
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="crossorigin"/>
+  <link rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap"/>
+
+  <link rel="stylesheet" type="text/css" href="css/opt-ui.css"/>
+  <link rel="stylesheet" type="text/css" href="css/editor-trace.css"/>
   <style>
     #langDisplayDiv {
       display: none !important;
@@ -23,53 +32,129 @@
 <body>
 <div class="s4"></div>
 
-<div class="title-container">
-  <!-- <h3 class="eyebrow">Visualize your Algorithms</h3>
-  <h1 class="dashboard-title">Pathrise Python Code Visualizer</h1> -->
-</div>
+<div id="optRoot">
 
-<div id="pyInputPane">
+<header id="optNavbar">
+  <!-- keyboard shortcuts and what the line colours mean; the stepping
+       entries light up once there is a trace to step through -->
+  <div id="traceHintBar">
+    <span class="thItem"><kbd>Ctrl</kbd><span class="thPlus">+</span><kbd>Enter</kbd> run</span>
+    <span class="thSep"></span>
+    <span class="thItem thStepOnly"><kbd>&larr;</kbd><kbd>&rarr;</kbd> step</span>
+    <span class="thSep"></span>
+    <span id="etbLegend" class="thStepOnly">
+      <span class="etbChip etbChipExecuted">just executed</span>
+      <span class="etbChip etbChipNext">next to execute</span>
+      <span class="etbChip etbChipError">error</span>
+    </span>
+  </div>
+</header>
 
-<div id="codeInputWarnings">
+<main id="optWorkspace">
 
-  <select id="pythonVersionSelector">
-    <option value="3" selected>Python</option>
-    <!-- <option value="2">Python 2.7</option>
-    <option value="py3anaconda">Python 3.6 with Anaconda (experimental)</option>
-    <option value="java">Java 8</option>
-    <option value="c">C (gcc 4.8, C11)</option>
-    <option value="cpp">C++ (gcc 4.8, C++11)</option>
-    <option value="js">JavaScript ES6</option>
-    <option value="ts">TypeScript 1.4</option>
-    <option value="ruby">Ruby 2.2</option> -->
-  </select>
+  <!-- ============================ left panel =========================== -->
+  <section id="pyInputPane" class="optCard">
 
-</div>
+    <header class="optCardHeader">
+      <span class="optCardTitle">Code Editor</span>
+      <span id="editorStatus" class="badge ok"><span class="statusDot"></span>Ready</span>
+    </header>
 
-<div id="codeInputPane"></div>
-<div id="frontendErrorOutput"></div>
+    <div class="optCardBody">
 
-<p>
-<button id="executeBtn" class="bigBtn" type="button">Visualize Execution</button>
-<!-- <button style="margin-left: 20px;" id="liveModeBtn" class="bigBtn" type="button">Live Programming Mode</button> -->
-</p>
+      <div id="editorToolbar">
+        <div class="toolGroup">
+          <label class="toolLabel" for="fontSizeRange">Font</label>
+          <input type="range" id="fontSizeRange" class="toolRange" min="10" max="24" step="1" value="14"/>
+          <span id="fontSizeLabel" class="toolValue">14px</span>
+        </div>
 
+        <label class="toolCheckbox"><input type="checkbox" id="wrapToggle"/> Wrap</label>
 
-</div>
+        <div class="toolSpacer"></div>
 
-<!-- <div id="output-container"> -->
-<div id="pyOutputPane"></div>
-<!-- </div> -->
+        <button type="button" id="copyBtn" class="miniBtn">Copy</button>
+        <button type="button" id="pasteBtn" class="miniBtn">Paste</button>
+        <button type="button" id="clearBtn" class="miniBtn danger">Clear</button>
+      </div>
+
+      <!-- the language selector stays in the DOM: the bundle reads it -->
+      <div id="codeInputWarnings">
+        <select id="pythonVersionSelector">
+          <option value="3" selected="selected">Python</option>
+        </select>
+      </div>
+
+      <div id="codeInputPane"></div>
+
+      <div id="editorFooter">
+        <span id="lineCountLabel">0 lines</span>
+        <span id="editorHint">Tab indents, Shift+Tab outdents</span>
+      </div>
+
+      <div id="frontendErrorOutput"></div>
+
+    </div>
+
+    <div id="executeBtnWrapper" class="controls">
+      <button id="executeBtn" class="btn primary" type="button">Run</button>
+      <button id="resetBtn" class="btn" type="button">Reset</button>
+    </div>
+  </section>
+
+  <!-- drag to rebalance the two panels -->
+  <div id="optSplitter" class="splitter"><span class="splitterGrip"></span></div>
+
+  <!-- =========================== right panel =========================== -->
+  <section id="tracePanel" class="optCard">
+
+    <header class="optCardHeader">
+      <h2 class="optCardTitle">Execution Trace</h2>
+      <div class="panelActions">
+        <span id="traceStatus" class="meta"><span class="metaDot"></span>Waiting</span>
+        <button type="button" id="fullscreenBtn" class="miniBtn" title="Expand to fullscreen">Fullscreen</button>
+      </div>
+    </header>
+
+    <div class="optCardBody vizBody">
+      <div id="traceEmptyState" class="empty">
+        <p>Write code and press Run to visualize execution</p>
+        <span>Then use Forward / Back, or the arrow keys, to step through it</span>
+      </div>
+      <div id="pyOutputPane"></div>
+    </div>
+  </section>
+
+</main>
+</div><!-- /#optRoot -->
 
 <div id="chat_div"></div>
+
+<!-- renders the execution trace directly in the Ace code editor -->
+<script type="text/javascript" src="js/editor-trace.js" charset="utf-8"></script>
+<!-- editor toolbar: examples, font size, wrap, copy/paste/clear, run/reset -->
+<script type="text/javascript" src="js/editor-ui.js" charset="utf-8"></script>
 
 <script type="text/javascript">
   // Add a global click handler for the "Edit this code" button
   // since visualize.js doesn't handle it natively like index.js does.
-  $(document).on('click', '#editBtn', function(e) {
+  // NB: jQuery lives inside visualize.bundle.js and is not a global here,
+  // so this uses plain DOM APIs.
+  document.addEventListener('click', function(e) {
+    var target = e.target;
+    if (!target || !target.closest || !target.closest('#editBtn')) {
+      return;
+    }
     e.preventDefault();
-    $('#pyOutputPane').empty();
-    $('#executeBtn').html("Visualize Execution").attr('disabled', false);
+    var outputPane = document.getElementById('pyOutputPane');
+    if (outputPane) {
+      outputPane.innerHTML = '';
+    }
+    var executeBtn = document.getElementById('executeBtn');
+    if (executeBtn) {
+      executeBtn.innerHTML = 'Run';
+      executeBtn.disabled = false;
+    }
   });
 </script>
 

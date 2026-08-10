@@ -1,0 +1,203 @@
+/* ------------------------------------------------------------------
+   Execution trace highlighting inside the Ace code editor.
+
+   Line colours (see js/editor-trace.js):
+     green  = line that has just executed
+     indigo = next line to execute
+     red    = line that raised an error
+   ------------------------------------------------------------------ */
+
+/* ---------- line markers (Ace "fullLine" markers) ---------- */
+
+/* Ace positions these divs itself, so `position: absolute` is required. */
+.ace_marker-layer .optTraceExecutedLine,
+.ace_marker-layer .optTraceNextLine,
+.ace_marker-layer .optTraceBothLine,
+.ace_marker-layer .optTraceErrorLine {
+  position: absolute;
+  z-index: 3;
+  border-radius: 3px;
+}
+
+.ace_marker-layer .optTraceExecutedLine { background-color: rgba(34, 197, 94, 0.16); }
+.ace_marker-layer .optTraceNextLine     { background-color: rgba(99, 102, 241, 0.18); }
+.ace_marker-layer .optTraceErrorLine    { background-color: rgba(239, 68, 68, 0.16); }
+
+/* both arrows land on the same line */
+.ace_marker-layer .optTraceBothLine {
+  background-image: linear-gradient(to right,
+                                    rgba(34, 197, 94, 0.16) 0%,
+                                    rgba(34, 197, 94, 0.16) 45%,
+                                    rgba(99, 102, 241, 0.18) 55%,
+                                    rgba(99, 102, 241, 0.18) 100%);
+}
+
+/* ---------- gutter: an arrow plus a coloured line number ---------- */
+
+/* Ace's gutter cells are statically positioned, so they can host an
+   absolutely-positioned arrow. Extra left padding keeps the arrow clear of
+   the line number. */
+#codeInputPane .ace_gutter-cell {
+  position: relative;
+  padding-left: 24px !important;
+}
+
+.ace_gutter-cell.optTraceExecutedGutter,
+.ace_gutter-cell.optTraceNextGutter,
+.ace_gutter-cell.optTraceBothGutter,
+.ace_gutter-cell.optTraceErrorGutter {
+  font-weight: 700;
+}
+
+.ace_gutter-cell.optTraceExecutedGutter { color: #15803d !important; }
+.ace_gutter-cell.optTraceNextGutter     { color: #4f46e5 !important; }
+.ace_gutter-cell.optTraceBothGutter     { color: #15803d !important; }
+.ace_gutter-cell.optTraceErrorGutter    { color: #ef4444 !important; }
+
+/* The marker box is exactly one text row tall (--ace-line-height is written
+   by editor-ui.js), so the arrow stays level with the line number even when
+   soft wrap makes the gutter cell several rows tall. */
+.ace_gutter-cell.optTraceExecutedGutter:before,
+.ace_gutter-cell.optTraceNextGutter:before,
+.ace_gutter-cell.optTraceBothGutter:before,
+.ace_gutter-cell.optTraceErrorGutter:before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 3px;
+  width: 17px;
+  height: var(--ace-line-height, 18px);
+  background-repeat: no-repeat;
+  background-position: 0 center;
+  background-size: 17px 13px;
+}
+
+.ace_gutter-cell.optTraceExecutedGutter:before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 13'%3E%3Cpath d='M0 4.6h8.4V0.8L16.4 6.5 8.4 12.2V8.4H0z' fill='%2322c55e'/%3E%3C/svg%3E");
+}
+
+.ace_gutter-cell.optTraceNextGutter:before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 13'%3E%3Cpath d='M0 4.6h8.4V0.8L16.4 6.5 8.4 12.2V8.4H0z' fill='%234f46e5'/%3E%3C/svg%3E");
+  animation: optArrowNudge 1.6s ease-in-out infinite;
+}
+
+.ace_gutter-cell.optTraceBothGutter:before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 13'%3E%3Cpath d='M0 4.6h8.4V0.8L16.4 6.5 8.4 12.2V8.4H0z' fill='%2322c55e'/%3E%3Cpath d='M8.4 3.1V0.8L16.4 6.5 8.4 12.2V9.9L12.8 6.5z' fill='%234f46e5'/%3E%3C/svg%3E");
+}
+
+/* the error line gets a dot rather than an arrow: nothing runs next */
+.ace_gutter-cell.optTraceErrorGutter:before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 13'%3E%3Ccircle cx='6.5' cy='6.5' r='6.4' fill='%23ef4444' fill-opacity='0.18'/%3E%3Ccircle cx='6.5' cy='6.5' r='4.2' fill='%23ef4444'/%3E%3C/svg%3E");
+}
+
+/* Ace's own annotation icon would sit on top of the dot */
+.ace_gutter-cell.optTraceErrorGutter { background-image: none !important; }
+
+@keyframes optArrowNudge {
+  0%, 100% { transform: translateX(0); }
+  50%      { transform: translateX(2px); }
+}
+
+/* breakpoints set by clicking the editor gutter */
+.ace_gutter-cell.optTraceBreakpointGutter {
+  box-shadow: inset 3px 0 0 0 #e93f34;
+}
+
+/* the code can be edited while a trace is on screen; once it changes the
+   trace no longer matches it, so it fades until the next Run */
+#tracePanel.optTraceStale .vizBody {
+  opacity: 0.45;
+  transition: opacity 0.2s ease;
+}
+
+/* ---------- hint bar: keyboard shortcuts + colour legend ----------
+
+   Lives in the page navbar (see visualize.html). The stepping entries are
+   dimmed until there is a trace to step through.                        */
+
+#traceHintBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-muted, #94a3b8);
+}
+
+#traceHintBar .thItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#traceHintBar .thPlus { color: var(--ink-faint, #cbd5e1); }
+
+#traceHintBar .thSep {
+  width: 1px;
+  height: 14px;
+  margin: 0 6px;
+  background: var(--glass-border, rgba(0, 0, 0, 0.08));
+}
+
+#traceHintBar kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px solid var(--glass-border, rgba(0, 0, 0, 0.08));
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--ink-secondary, #475569);
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+#etbLegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+/* the stepping hints only mean something once there is a trace on screen */
+#traceHintBar .thStepOnly {
+  opacity: 0.4;
+  transition: opacity 0.15s ease;
+}
+#traceHintBar.thStepping .thStepOnly { opacity: 1; }
+
+#etbLegend .etbChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#etbLegend .etbChip:before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+#etbLegend .etbChipExecuted:before { background-color: rgba(34, 197, 94, 0.5); }
+#etbLegend .etbChipNext:before     { background-color: rgba(99, 102, 241, 0.55); }
+#etbLegend .etbChipError:before    { background-color: rgba(239, 68, 68, 0.55); }
+
+/* ---------- run-time error message, under the editor ---------- */
+
+#editorTraceBar { flex: 0 0 auto; }
+
+#editorTraceBar #etbError {
+  display: none;
+  margin-top: 10px;
+  padding: 8px 11px;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.04);
+  color: #b91c1c;
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+#editorTraceBar #etbError.etbVisible { display: block; }
