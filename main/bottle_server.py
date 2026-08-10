@@ -11,7 +11,7 @@
 # easy_install pip
 # pip install bottle
 
-from bottle import route, get, request, run, template, static_file, redirect
+from bottle import route, get, request, run, template, static_file, redirect, ServerAdapter
 try:
     import StringIO # NB: don't use cStringIO since it doesn't support unicode!!!
 except:
@@ -38,7 +38,12 @@ def root_redirect():
 
 @route('/<filepath:path>')
 def index(filepath):
-    return static_file(filepath, root='.')
+    resp = static_file(filepath, root='.')
+    # Dev server: make the browser revalidate instead of silently serving a
+    # stale copy from its cache, otherwise edits to the HTML/JS/CSS don't show
+    # up on reload. Unchanged files still come back as a cheap 304.
+    resp.set_header('Cache-Control', 'no-cache')
+    return resp
 
 
 # Note that this will run either Python 2 or 3, depending on which
@@ -67,8 +72,39 @@ def get_py_exec():
   return out_s.getvalue()
 
 
+class ThreadedWSGIRefServer(ServerAdapter):
+    """wsgiref, but with one thread per request.
+
+    Bottle's default wsgiref server handles a single connection at a time, so
+    one browser keep-alive connection is enough to stall every other request:
+    the page then hangs or refuses to connect even though the process is still
+    listening on the port.
+    """
+    def run(self, app):
+        from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
+        try:
+            from socketserver import ThreadingMixIn  # py3
+        except ImportError:
+            from SocketServer import ThreadingMixIn  # py2
+
+        class QuietHandler(WSGIRequestHandler):
+            # skip the reverse-DNS lookup that stalls each request on Windows
+            def address_string(self):
+                return self.client_address[0]
+
+        class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
+            daemon_threads = True
+
+        srv = make_server(self.host, self.port, app,
+                          server_class=ThreadingWSGIServer,
+                          handler_class=QuietHandler)
+        srv.serve_forever()
+
+
 if __name__ == "__main__":
     if os.environ.get('APP_LOCATION')=='heroku':
-        run(host='0.0.0.0', port=int(os.environ.get("PORT",5000)), reloader=True)
+        run(host='0.0.0.0', port=int(os.environ.get("PORT",5000)),
+            reloader=True, server=ThreadedWSGIRefServer)
     else:
-        run(host='0.0.0.0', port=5000, reloader=True)
+        run(host='0.0.0.0', port=int(os.environ.get("PORT", 5000)),
+            reloader=True, server=ThreadedWSGIRefServer)

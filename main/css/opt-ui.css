@@ -1,0 +1,544 @@
+/* ------------------------------------------------------------------
+   Two-panel workspace: "Code Editor" on the left, "Execution Trace" on
+   the right, with a draggable splitter between them.
+
+   The visualizer's own markup is built by build/visualize.bundle.js and
+   cannot be changed without a webpack rebuild, so the right-hand panel
+   reflows pytutor's layout table with CSS instead.
+   ------------------------------------------------------------------ */
+
+:root {
+  --bg-base: #f8fafc;
+  --bg-elevated: #ffffff;
+  --bg-surface: rgba(0, 0, 0, 0.024);
+  --bg-surface-hover: rgba(0, 0, 0, 0.043);
+  --glass: rgba(255, 255, 255, 0.82);
+  --glass-border: rgba(0, 0, 0, 0.08);
+  --glass-border-hover: rgba(0, 0, 0, 0.14);
+
+  --ink: #1e293b;
+  --ink-secondary: #475569;
+  --ink-muted: #94a3b8;
+  --ink-faint: #cbd5e1;
+
+  --accent: #6366f1;
+  --accent-bright: #818cf8;
+  --accent-dim: #4f46e5;
+  --accent-glow: rgba(99, 102, 241, 0.18);
+  --ok: #22c55e;
+  --ok-ink: #15803d;
+  --err: #ef4444;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.07), 0 2px 6px rgba(0, 0, 0, 0.04);
+
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* the splitter writes to this */
+  --left-col: 440px;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-base);
+  color: var(--ink);
+  font-family: var(--font-ui);
+}
+
+.s4 { display: none; }
+
+/* an app shell: the page itself never scrolls, each panel scrolls inside
+   itself, so a wide heap or a long program can't stretch the layout */
+#optRoot {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100svh;
+  overflow: hidden;
+  background: var(--bg-base);
+}
+
+/* ------------------------------ navbar ------------------------------ */
+
+#optNavbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  background: rgba(255, 255, 255, 0.78);
+  border-bottom: 1px solid var(--glass-border);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
+#optNavbar #traceHintBar {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 0;
+}
+
+/* ---------------------------- workspace ---------------------------- */
+
+#optWorkspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--left-col) 14px minmax(0, 1fr);
+  /* bound the row, or a wide heap makes the panel grow past the viewport
+     instead of scrolling inside itself */
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  margin: 14px 0 0 0;
+  padding: 0 16px 20px 16px;
+  box-sizing: border-box;
+}
+
+.splitter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  background: transparent;
+}
+
+.splitterGrip {
+  width: 4px;
+  height: 46px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-faint);
+  transition: background 0.15s ease, height 0.15s ease;
+}
+
+.splitter:hover .splitterGrip,
+#optWorkspace.dragging .splitterGrip {
+  background: var(--accent);
+  height: 70px;
+}
+
+@media (max-width: 1000px) {
+  /* stacked: let each panel take its natural height and scroll the page */
+  #optRoot { height: auto; overflow: visible; }
+  #optWorkspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: auto;
+    gap: 16px;
+  }
+  .optCard { height: 70vh; }
+  .splitter { display: none; }
+}
+
+/* ------------------------------ panels ------------------------------ */
+
+.optCard {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  box-sizing: border-box;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+  margin: 0;
+  overflow: hidden;
+}
+
+/* the bundled stylesheet sets `#pyInputPane { max-width: 700px; margin: 6% auto }` */
+#pyInputPane.optCard {
+  margin: 0;
+  max-width: none;
+}
+
+.optCardHeader {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: rgba(255, 255, 255, 0.55);
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.optCardTitle {
+  margin: 0;
+  margin-right: auto;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.panelActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.optCardBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+}
+
+.vizBody {
+  padding: 14px;
+  overflow: auto;
+}
+
+/* status chips */
+.badge,
+.meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.statusDot,
+.metaDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
+.badge,
+.meta {
+  background: var(--bg-surface);
+  border: 1px solid var(--glass-border);
+  color: var(--ink-muted);
+}
+
+.badge.ok,
+.meta.ok {
+  background: rgba(34, 197, 94, 0.1);
+  border-color: rgba(34, 197, 94, 0.2);
+  color: var(--ok-ink);
+}
+
+.badge.running,
+.meta.running {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.22);
+  color: #b45309;
+}
+
+.badge.error,
+.meta.error {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.2);
+  color: var(--err);
+}
+
+/* ---------------------------- editor toolbar ------------------------ */
+
+#editorToolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.toolGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolSpacer { flex: 1 1 auto; }
+
+.toolLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.toolRange {
+  width: 84px;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+
+.toolValue {
+  font-size: 12px;
+  color: var(--ink-muted);
+  min-width: 32px;
+}
+
+.toolCheckbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.toolCheckbox input { cursor: pointer; accent-color: var(--accent); }
+
+.miniBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: inherit;
+  font-size: 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.miniBtn:hover:not([disabled]) { border-color: var(--glass-border-hover); background: var(--bg-surface-hover); }
+.miniBtn[disabled] { opacity: 0.5; cursor: default; }
+.miniBtn.danger { color: var(--err); border-color: rgba(239, 68, 68, 0.18); }
+.miniBtn.danger:hover:not([disabled]) { background: rgba(239, 68, 68, 0.05); }
+
+/* only one language is available here, but the bundle reads the selector */
+#codeInputWarnings { display: none; }
+
+/* ------------------------------ the editor -------------------------- */
+
+/* the bundle sets width/height inline on this element */
+#codeInputPane {
+  flex: 1 1 auto;
+  min-height: 200px;
+  width: auto !important;
+  height: auto !important;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  font-family: var(--font-mono);
+}
+
+#codeInputPane .ace_gutter {
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+  border-right: 1px solid var(--glass-border);
+}
+
+#codeInputPane .ace_gutter-active-line { background: transparent; }
+#codeInputPane .ace_scroller { background: transparent; }
+
+#editorFooter {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 2px 0 2px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+#frontendErrorOutput {
+  display: none;
+  flex: 0 0 auto;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: var(--radius-sm);
+  background: rgba(239, 68, 68, 0.04);
+  color: #b91c1c;
+  font-size: 12px;
+}
+#frontendErrorOutput:not(:empty) { display: block; }
+
+/* ------------------------------ run controls ------------------------ */
+
+#executeBtnWrapper {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 16px 16px 16px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 10px 18px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--ink);
+  cursor: pointer;
+}
+.btn:hover:not([disabled]) { border-color: var(--glass-border-hover); background: var(--bg-surface-hover); }
+.btn[disabled] { opacity: 0.6; cursor: default; }
+
+.btn.primary {
+  border: none;
+  color: #fff;
+  background-image: linear-gradient(135deg, var(--accent), var(--accent-dim));
+  box-shadow: 0 4px 16px var(--accent-glow);
+}
+.btn.primary:hover:not([disabled]) { background-image: linear-gradient(135deg, var(--accent-bright), var(--accent)); }
+
+/* the bundled stylesheet sets `button.bigBtn { margin: 0 auto }`, which in a
+   flex row soaks up all the free space and shoves Reset to the far right */
+#executeBtnWrapper .btn { margin: 0; }
+
+/* ------------------------- right panel: the trace -------------------- */
+
+#traceEmptyState.empty {
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  color: var(--ink-muted);
+}
+#traceEmptyState.empty p {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+#traceEmptyState.empty span { font-size: 12px; }
+
+/* the bundled stylesheet gives these generous page-level margins/padding
+   that make no sense inside a panel */
+#tracePanel #pyOutputPane { margin: 0; }
+#tracePanel div.ExecutionVisualizer { padding: 0; }
+#tracePanel div.ExecutionVisualizer table.visualizer { margin-bottom: 0; font-family: var(--font-ui); }
+#tracePanel div.ExecutionVisualizer div#progOutputs { margin-left: 0; }
+
+/* pytutor lays the visualizer out as a two-cell table; unroll it so the
+   navigation controls sit on top and the frames/objects below */
+#pyOutputPane table.visualizer,
+#pyOutputPane table.visualizer > tbody,
+#pyOutputPane table.visualizer > tbody > tr {
+  display: block;
+  width: 100%;
+}
+
+#pyOutputPane td.vizLayoutTd {
+  display: block;
+  width: 100% !important;
+  padding: 0;
+}
+
+/* #codAndNav carries an inline width and a jQuery-UI resize handle */
+#pyOutputPane #codAndNav {
+  width: 100% !important;
+  margin-bottom: 14px;
+}
+#pyOutputPane #codAndNav > .ui-resizable-handle { display: none !important; }
+
+#pyOutputPane #executionSlider {
+  width: auto !important;
+  margin: 4px 2px 12px 2px;
+}
+
+#pyOutputPane #vcrControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px 0;
+}
+
+#pyOutputPane #vcrControls button {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+#pyOutputPane #vcrControls button:hover:not([disabled]) {
+  border-color: var(--glass-border-hover);
+  background: var(--bg-surface-hover);
+}
+#pyOutputPane #vcrControls button[disabled] { opacity: 0.45; cursor: default; }
+
+#pyOutputPane #vcrControls #curInstr {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-muted);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+#pyOutputPane #printOutputDocs {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-bottom: 5px;
+}
+
+#pyOutputPane #pyStdout {
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  padding: 9px 11px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
+  box-sizing: border-box;
+}
+
+#pyOutputPane #dataViz { margin-top: 14px; }
+
+#pyOutputPane #errorOutput {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: var(--radius-sm);
+  background: rgba(239, 68, 68, 0.04);
+  color: #b91c1c;
+  font-size: 12px;
+}
+
+/* ------------------------------ fullscreen --------------------------
+
+   Fullscreen takes #optRoot, so the navbar (and its shortcut hints) stays
+   on screen along with the editor. .optFullscreenFallback covers embedders
+   that refuse the Fullscreen API.                                       */
+
+#optRoot:fullscreen,
+#optRoot.optFullscreenFallback {
+  background: var(--bg-base);
+  height: 100vh;
+  height: 100svh;
+  overflow: hidden;
+}
+
+#optRoot.optFullscreenFallback {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9999;
+}
