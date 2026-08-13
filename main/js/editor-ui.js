@@ -88,11 +88,11 @@
     }
   }
 
-  // Editing while a trace is on screen would desynchronise the highlighted
-  // line numbers, so the editor is read-only then; drop back to edit mode
-  // first for any action that changes the code.
+  // Replacing the whole buffer throws the current trace away entirely, so
+  // clear the visualization first. This has to cover 'stale' too, or Clear
+  // behaves differently depending on whether the user typed beforehand.
   function ensureEditable() {
-    if (appMode === 'display') {
+    if (appMode === 'display' || appMode === 'stale') {
       fe.enterEditMode();
     }
   }
@@ -366,7 +366,11 @@
     appMode = mode;
     var empty = byId('traceEmptyState');
     if (empty) {
-      empty.style.display = (mode === 'display') ? 'none' : '';
+      // 'stale' still has a visualization on screen, so the "press Run to
+      // visualize" placeholder must stay hidden -- otherwise it renders
+      // directly above the trace it says is missing
+      var hasTrace = (mode === 'display' || mode === 'stale');
+      empty.style.display = hasTrace ? 'none' : '';
     }
     refreshStatus();
   }
