@@ -5,9 +5,9 @@
    output pane, the user steps through their *own* editor, with each line
    highlighted by colour:
 
-     green = the line that has just executed
-     blue  = the next line to execute
-     red   = the line that raised an error
+     green  = the line that has just executed
+     indigo = the next line to execute
+     red    = the line that raised an error
 
    This is a standalone add-on: it only talks to `window.optFrontend`
    (leaked to globals by visualize.ts) and `window.ace`, so it needs no
@@ -16,9 +16,14 @@
    NB: jQuery is bundled *inside* visualize.bundle.js and is NOT available as
    a global here, so this file sticks to plain DOM APIs.
 
-   Whenever the app switches between editing and stepping, an
-   `opt:modechange` event ({detail: {mode: 'edit' | 'display'}}) is fired on
-   `document` so that editor-ui.js can follow along.
+   Whenever the app changes state, an `opt:modechange` event is fired on
+   `document` so that editor-ui.js can follow along. `detail.mode` is one of:
+
+     'edit'    - no trace on screen, the editor is the whole story
+     'display' - a trace is on screen and its highlights match the code
+     'stale'   - a trace is still on screen but the code has been edited
+                 since it ran, so the highlights are gone. It can still be
+                 stepped; only the editor highlighting is suspended.
    ------------------------------------------------------------------------ */
 
 (function () {
@@ -47,8 +52,14 @@
   var Range = null;       // ace/range Range constructor
   var markerIds = [];     // Ace marker ids we created
   var decorations = [];   // [row, cssClass] gutter decorations we added
-  var traceOn = false;    // are we currently stepping through a trace?
   var settingValue = false; // are we writing to the editor ourselves?
+
+  // Two separate questions, deliberately not one flag: a trace stays on
+  // screen and steppable after the code is edited, but its line numbers stop
+  // matching the editor, so the highlighting has to stop before the stepping
+  // does.
+  var traceVisible = false;    // is there a visualizer on screen to step?
+  var highlightsValid = false; // does the editor still hold the code that ran?
 
   function editor() { return fe.pyInputAceEditor; }
   function session() { return fe.pyInputAceEditor.getSession(); }
@@ -123,6 +134,13 @@
       ed.scrollToLine(row, true /* center */, true /* animate */);
     }
 
+    // Above the 1000px breakpoint the app is a fixed-height shell and the
+    // page cannot scroll at all; only the stacked narrow layout can put the
+    // editor off screen, so don't bother measuring in the common case.
+    var doc = document.documentElement;
+    if (doc.scrollHeight <= doc.clientHeight) {
+      return;
+    }
     var pane = byId('codeInputPane');
     if (!pane) {
       return;
@@ -155,7 +173,7 @@
 
   function renderHighlights() {
     var v = viz();
-    if (!traceOn || !v || !v.curTrace) {
+    if (!highlightsValid || !v || !v.curTrace) {
       return;
     }
 
@@ -231,11 +249,14 @@
     }
   }
 
-  // the navbar's stepping hints are dimmed until there is a trace to step
-  function setSteppingHints(on) {
+  // The navbar's arrow hint is lit whenever there is a trace to step, but the
+  // colour legend goes back to dimmed once the highlights are suspended --
+  // there are no colours on screen to explain any more.
+  function syncHints() {
     var bar = byId('traceHintBar');
     if (bar) {
-      bar.classList.toggle('thStepping', !!on);
+      bar.classList.toggle('thStepping', traceVisible);
+      bar.classList.toggle('thHighlightsOff', traceVisible && !highlightsValid);
     }
   }
 
@@ -271,7 +292,8 @@
     if (!v) {
       return;
     }
-    traceOn = true;
+    traceVisible = true;
+    highlightsValid = true;
 
     // the editor must show exactly the code that was executed, or the line
     // numbers in the trace would point at the wrong lines
@@ -292,7 +314,7 @@
       setDisplay(inputPane, '');
     }
     hideDuplicateCodeDisplay();
-    setSteppingHints(true);
+    syncHints();
     editor().resize(true);
 
     attachStepHook();
@@ -301,8 +323,9 @@
   }
 
   function exitTraceMode() {
-    traceOn = false;
-    setSteppingHints(false);
+    traceVisible = false;
+    highlightsValid = false;
+    syncHints();
     clearDecorations();
     var inputPane = byId('pyInputPane');
     if (inputPane) {
@@ -327,7 +350,9 @@
   function initGutterBreakpoints() {
     editor().on('guttermousedown', function (e) {
       var v = viz();
-      if (!traceOn || !v || !v.codeOutputLines) {
+      // highlightsValid, not traceVisible: once the code has been edited the
+      // clicked row no longer maps to the trace's line numbers
+      if (!highlightsValid || !v || !v.codeOutputLines) {
         return;
       }
       var target = e.domEvent && e.domEvent.target;
@@ -362,15 +387,15 @@
   // The editor stays editable while a trace is on screen, so no Reset is
   // needed before fixing the code. The moment the code changes, though, the
   // line numbers in the trace stop matching it, so the highlights come off
-  // and the trace is marked stale. It stays on screen for reference until
-  // the next Run.
+  // and the trace is marked stale. It stays on screen, and stays steppable,
+  // for reference until the next Run.
   function markTraceStale() {
-    if (!traceOn) {
+    if (!highlightsValid) {
       return;
     }
-    traceOn = false;
+    highlightsValid = false;
     clearDecorations();
-    setSteppingHints(false);
+    syncHints();
     var tracePanel = byId('tracePanel');
     if (tracePanel) {
       tracePanel.classList.add('optTraceStale');
@@ -383,7 +408,16 @@
       if (settingValue) {
         return; // our own setValue(), not the user typing
       }
-      markTraceStale();
+      if (highlightsValid) {
+        markTraceStale();
+        return;
+      }
+      // No trace, but there may still be a red line from a run that failed
+      // to compile. Ace ranges don't move with the text, so that highlight
+      // would drift onto whatever line ends up at that row.
+      if (markerIds.length > 0 || decorations.length > 0) {
+        clearDecorations();
+      }
     });
   }
 
@@ -408,7 +442,9 @@
   function initArrowKeyStepping() {
     // capture phase, so this wins over Ace's own key handling
     document.addEventListener('keydown', function (e) {
-      if (!traceOn || !viz()) {
+      // traceVisible, not highlightsValid: a stale trace is still steppable,
+      // the same as the Back/Forward buttons next to it
+      if (!traceVisible || !viz()) {
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) {

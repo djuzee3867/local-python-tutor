@@ -165,6 +165,10 @@
 }
 #traceHintBar.thStepping .thStepOnly { opacity: 1; }
 
+/* a stale trace is still steppable, but nothing on screen is colour-coded
+   any more, so the legend goes back to dimmed while the arrows stay lit */
+#traceHintBar.thHighlightsOff #etbLegend { opacity: 0.4; }
+
 #etbLegend .etbChip {
   display: inline-flex;
   align-items: center;

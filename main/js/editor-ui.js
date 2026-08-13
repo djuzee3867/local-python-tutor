@@ -88,11 +88,11 @@
     }
   }
 
-  // Editing while a trace is on screen would desynchronise the highlighted
-  // line numbers, so the editor is read-only then; drop back to edit mode
-  // first for any action that changes the code.
+  // Replacing the whole buffer throws the current trace away entirely, so
+  // clear the visualization first. This has to cover 'stale' too, or Clear
+  // behaves differently depending on whether the user typed beforehand.
   function ensureEditable() {
-    if (appMode === 'display') {
+    if (appMode === 'display' || appMode === 'stale') {
       fe.enterEditMode();
     }
   }
@@ -149,6 +149,29 @@
     session().setUseWrapMode(box.checked);
   }
 
+  // navigator.clipboard only exists in a secure context, and the README tells
+  // people to open this over http://<ip>:5000 -- so there has to be a path
+  // that works without it. execCommand still does, from inside a click.
+  function copyViaExecCommand(text) {
+    var scratch = document.createElement('textarea');
+    scratch.value = text;
+    scratch.setAttribute('readonly', 'readonly');
+    scratch.style.position = 'fixed';
+    scratch.style.top = '-1000px';
+    document.body.appendChild(scratch);
+    scratch.select();
+
+    var copied = false;
+    try {
+      copied = document.execCommand('copy');
+    } catch (e) {
+      copied = false;
+    }
+    document.body.removeChild(scratch);
+    editor().focus(); // the scratch textarea stole the caret
+    return copied;
+  }
+
   function initClipboardButtons() {
     var copyBtn = byId('copyBtn');
     var pasteBtn = byId('pasteBtn');
@@ -161,20 +184,22 @@
           navigator.clipboard.writeText(text).then(function () {
             flashButton(copyBtn, 'Copied');
           }, function () {
-            flashButton(copyBtn, 'Blocked');
+            flashButton(copyBtn, copyViaExecCommand(text) ? 'Copied' : 'Press Ctrl+C');
           });
         } else {
-          flashButton(copyBtn, 'Blocked');
+          flashButton(copyBtn, copyViaExecCommand(text) ? 'Copied' : 'Press Ctrl+C');
         }
       });
     }
 
     if (pasteBtn) {
       pasteBtn.addEventListener('click', function () {
-        // reading the clipboard needs an explicit browser permission; if it
-        // is refused, fall back to telling the user to use Ctrl+V
+        // Reading the clipboard has no execCommand equivalent -- the browser
+        // will only hand it over through the async API, and only in a secure
+        // context. Everywhere else, Ctrl+V into the editor is the only way.
         if (!navigator.clipboard || !navigator.clipboard.readText) {
-          flashButton(pasteBtn, 'Use Ctrl+V');
+          flashButton(pasteBtn, 'Press Ctrl+V');
+          editor().focus();
           return;
         }
         navigator.clipboard.readText().then(function (text) {
@@ -182,7 +207,8 @@
             setCode(text);
           }
         }, function () {
-          flashButton(pasteBtn, 'Use Ctrl+V');
+          flashButton(pasteBtn, 'Press Ctrl+V');
+          editor().focus();
         });
       });
     }
@@ -224,11 +250,15 @@
       if (!(e.ctrlKey || e.metaKey) || e.key !== 'Enter') {
         return;
       }
-      e.preventDefault();
       var btn = byId('executeBtn');
-      if (btn && !btn.disabled && !fe.isExecutingCode) {
-        btn.click();
+      // check before preventDefault, or the key is swallowed even when we
+      // are not going to run anything (e.g. inside the raw-input box while
+      // an execution is already in flight)
+      if (!btn || btn.disabled || fe.isExecutingCode) {
+        return;
       }
+      e.preventDefault();
+      btn.click();
     }, true);
 
     var resetBtn = byId('resetBtn');
@@ -253,6 +283,15 @@
       if (btn) { btn.style.display = 'none'; }
       return;
     }
+    var fallbackTimer = null;
+
+    var cancelFallbackTimer = function () {
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+
     var isExpanded = function () {
       return document.fullscreenElement === target ||
              target.classList.contains('optFullscreenFallback');
@@ -267,7 +306,16 @@
       }
     };
 
+    var useFallback = function () {
+      fallbackTimer = null;
+      if (document.fullscreenElement !== target) {
+        target.classList.add('optFullscreenFallback');
+        sync();
+      }
+    };
+
     btn.addEventListener('click', function () {
+      cancelFallbackTimer();
       if (isExpanded()) {
         target.classList.remove('optFullscreenFallback');
         if (document.fullscreenElement === target) {
@@ -284,20 +332,19 @@
       } catch (e) {
         req = null;
       }
-      var useFallback = function () {
-        if (document.fullscreenElement !== target) {
-          target.classList.add('optFullscreenFallback');
-          sync();
-        }
-      };
       if (req && req.then) {
         req.then(sync, useFallback);
       }
-      // some embedders neither resolve nor reject the promise, so check back
-      setTimeout(useFallback, 300);
+      // some embedders neither resolve nor reject the promise, so check back.
+      // Any real fullscreenchange cancels this first, otherwise leaving
+      // fullscreen within the window would be misread as the API failing.
+      fallbackTimer = setTimeout(useFallback, 300);
     });
 
-    document.addEventListener('fullscreenchange', sync);
+    document.addEventListener('fullscreenchange', function () {
+      cancelFallbackTimer();
+      sync();
+    });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && target.classList.contains('optFullscreenFallback')) {
         target.classList.remove('optFullscreenFallback');
@@ -323,41 +370,58 @@
 
     var applyWidth = function (clientX) {
       var box = workspace.getBoundingClientRect();
-      var padding = 16; // #optWorkspace side padding
-      var width = clientX - box.left - padding;
-      var max = box.width - (padding * 2) - 14 - MIN_RIGHT;
-      width = Math.max(MIN_LEFT, Math.min(width, max));
-      if (width >= MIN_LEFT) {
-        workspace.style.setProperty('--left-col', Math.round(width) + 'px');
+      var styles = getComputedStyle(workspace);
+      var padLeft = parseFloat(styles.paddingLeft) || 0;
+      var padRight = parseFloat(styles.paddingRight) || 0;
+      var available = box.width - padLeft - padRight - splitter.offsetWidth;
+      var max = available - MIN_RIGHT;
+      // too narrow to honour both minimums -- clamping here would silently
+      // squeeze the right panel below MIN_RIGHT, so leave the split alone
+      if (max < MIN_LEFT) {
+        return;
       }
+      var width = Math.max(MIN_LEFT, Math.min(clientX - box.left - padLeft, max));
+      workspace.style.setProperty('--left-col', Math.round(width) + 'px');
     };
 
-    splitter.addEventListener('mousedown', function (e) {
+    // Pointer events with capture, so a release outside the window still ends
+    // the drag -- with mouseup on document, that release is never delivered
+    // and the splitter keeps following the mouse with no button held.
+    splitter.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) {
+        return;
+      }
       dragging = true;
+      splitter.setPointerCapture(e.pointerId);
       workspace.classList.add('dragging');
-      // keep the drag from selecting text in the editor
-      document.body.style.userSelect = 'none';
+      document.body.style.userSelect = 'none'; // don't select code while dragging
       e.preventDefault();
     });
 
-    document.addEventListener('mousemove', function (e) {
+    splitter.addEventListener('pointermove', function (e) {
       if (dragging) {
         applyWidth(e.clientX);
       }
     });
 
-    document.addEventListener('mouseup', function () {
+    var endDrag = function (e) {
       if (!dragging) {
         return;
       }
       dragging = false;
+      if (e && splitter.hasPointerCapture && splitter.hasPointerCapture(e.pointerId)) {
+        splitter.releasePointerCapture(e.pointerId);
+      }
       workspace.classList.remove('dragging');
       document.body.style.userSelect = '';
       editor().resize(true);
       if (fe.myVisualizer) {
         fe.myVisualizer.redrawConnectors();
       }
-    });
+    };
+
+    splitter.addEventListener('pointerup', endDrag);
+    splitter.addEventListener('pointercancel', endDrag);
   }
 
   // --------------------------------------------------------------------
@@ -366,7 +430,11 @@
     appMode = mode;
     var empty = byId('traceEmptyState');
     if (empty) {
-      empty.style.display = (mode === 'display') ? 'none' : '';
+      // 'stale' still has a visualization on screen, so the "press Run to
+      // visualize" placeholder must stay hidden -- otherwise it renders
+      // directly above the trace it says is missing
+      var hasTrace = (mode === 'display' || mode === 'stale');
+      empty.style.display = hasTrace ? 'none' : '';
     }
     refreshStatus();
   }
