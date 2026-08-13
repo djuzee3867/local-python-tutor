@@ -190,6 +190,9 @@ body {
   display: flex;
   flex-direction: column;
   padding: 14px 16px;
+  /* the card clips its overflow, so without this a long error message under
+     a floored-out editor would be cut off with no way to reach it */
+  overflow: auto;
 }
 
 .vizBody {

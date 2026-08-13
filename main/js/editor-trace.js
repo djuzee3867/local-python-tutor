@@ -134,6 +134,13 @@
       ed.scrollToLine(row, true /* center */, true /* animate */);
     }
 
+    // Above the 1000px breakpoint the app is a fixed-height shell and the
+    // page cannot scroll at all; only the stacked narrow layout can put the
+    // editor off screen, so don't bother measuring in the common case.
+    var doc = document.documentElement;
+    if (doc.scrollHeight <= doc.clientHeight) {
+      return;
+    }
     var pane = byId('codeInputPane');
     if (!pane) {
       return;

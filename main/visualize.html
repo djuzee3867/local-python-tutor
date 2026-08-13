@@ -132,31 +132,15 @@
 
 <!-- renders the execution trace directly in the Ace code editor -->
 <script type="text/javascript" src="js/editor-trace.js" charset="utf-8"></script>
-<!-- editor toolbar: examples, font size, wrap, copy/paste/clear, run/reset -->
+<!-- editor toolbar: font size, wrap, copy/paste/clear, run/reset -->
 <script type="text/javascript" src="js/editor-ui.js" charset="utf-8"></script>
 
-<script type="text/javascript">
-  // Add a global click handler for the "Edit this code" button
-  // since visualize.js doesn't handle it natively like index.js does.
-  // NB: jQuery lives inside visualize.bundle.js and is not a global here,
-  // so this uses plain DOM APIs.
-  document.addEventListener('click', function(e) {
-    var target = e.target;
-    if (!target || !target.closest || !target.closest('#editBtn')) {
-      return;
-    }
-    e.preventDefault();
-    var outputPane = document.getElementById('pyOutputPane');
-    if (outputPane) {
-      outputPane.innerHTML = '';
-    }
-    var executeBtn = document.getElementById('executeBtn');
-    if (executeBtn) {
-      executeBtn.innerHTML = 'Run';
-      executeBtn.disabled = false;
-    }
-  });
-</script>
+<!--
+  There used to be a click handler for the visualizer's own "Edit this code"
+  button here. That button lives in #codeDisplayDiv, which editor-trace.js
+  keeps hidden for the whole life of every visualization, so it can never be
+  clicked -- the Reset button in the editor panel does the job now.
+-->
 
 </body>
 </html>
