@@ -511,6 +511,17 @@ body {
   box-sizing: border-box;
 }
 
+/* pytutor sizes this box inline at 25px per output line (capped at 3 lines),
+   so a program that prints once gets a 25px slot. Raise the floor with
+   min-height rather than height: a different property, so it beats the inline
+   style without !important and still lets the resize handle drag it taller.
+   jQuery UI wraps the textarea, so the wrapper needs the same floor or the
+   textarea just sits short inside a tall box. */
+#pyOutputPane #pyStdout,
+#pyOutputPane #progOutputs .ui-wrapper {
+  min-height: 140px;
+}
+
 #pyOutputPane #dataViz { margin-top: 14px; }
 
 #pyOutputPane #errorOutput {

@@ -138,6 +138,37 @@
     apply();
   }
 
+  // opt-frontend.ts calls setBehavioursEnabled(false), and the bundled python
+  // mode has no behaviour attached anyway, so typing ( or ' or " inserted a
+  // lone character. Wiring up Ace's own cstyle behaviour is what gives the
+  // auto-closing pair -- along with stepping over a closer you type yourself
+  // and removing both halves on backspace, which hand-rolled key handling
+  // would have to reproduce.
+  function initAutoPairs() {
+    var CstyleBehaviour;
+    try {
+      CstyleBehaviour = window.ace.require('ace/mode/behaviour/cstyle').CstyleBehaviour;
+    } catch (e) {
+      return; // not present in this Ace build; leave the editor as it was
+    }
+    if (!CstyleBehaviour) {
+      return;
+    }
+
+    var apply = function () {
+      var mode = session().getMode();
+      if (mode && !mode.$behaviour) {
+        mode.$behaviour = new CstyleBehaviour();
+      }
+      editor().setBehavioursEnabled(true);
+    };
+
+    apply();
+    // setAceMode() re-sets the mode on the session and can hand back a mode
+    // object that has no behaviour on it
+    session().on('changeMode', apply);
+  }
+
   function initWrapToggle() {
     var box = byId('wrapToggle');
     if (!box) {
@@ -452,6 +483,7 @@
     }
 
     initFontSize();
+    initAutoPairs();
     initWrapToggle();
     initClipboardButtons();
     initRunReset();
